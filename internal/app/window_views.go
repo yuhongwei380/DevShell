@@ -17,11 +17,12 @@ var windowViewIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,96}$`)
 // Views are ephemeral renderers of the same backend, never saved to user data.
 // NativeHandle is supplied by the desktop bridge; browser views leave it empty.
 type WindowViewUpdate struct {
-	ID           string   `json:"id"`
-	Title        string   `json:"title"`
-	SessionIDs   []string `json:"sessionIds"`
-	Visible      bool     `json:"visible"`
-	NativeHandle string   `json:"nativeHandle,omitempty"`
+	ID              string   `json:"id"`
+	Title           string   `json:"title"`
+	SessionIDs      []string `json:"sessionIds"`
+	QuickProfileIDs []string `json:"quickProfileIds,omitempty"`
+	Visible         bool     `json:"visible"`
+	NativeHandle    string   `json:"nativeHandle,omitempty"`
 }
 type WindowViewInfo struct {
 	WindowViewUpdate
@@ -34,7 +35,7 @@ type WindowMergeRequest struct {
 }
 
 func (a *App) RegisterWindowView(input WindowViewUpdate) (WindowViewInfo, error) {
-	if !windowViewIDPattern.MatchString(input.ID) || len(input.Title) > 240 || len(input.SessionIDs) > 256 || len(input.NativeHandle) > 32 {
+	if !windowViewIDPattern.MatchString(input.ID) || len(input.Title) > 240 || len(input.SessionIDs) > 256 || len(input.QuickProfileIDs) > 256 || len(input.NativeHandle) > 32 {
 		return WindowViewInfo{}, errors.New("窗口注册信息无效")
 	}
 	seen := map[string]bool{}
@@ -49,6 +50,14 @@ func (a *App) RegisterWindowView(input WindowViewUpdate) (WindowViewInfo, error)
 		}
 	}
 	input.SessionIDs = ids
+	quickIDs := make(map[string]bool, len(input.QuickProfileIDs))
+	for _, id := range input.QuickProfileIDs {
+		if id == "" || len(id) > 128 {
+			return WindowViewInfo{}, errors.New("窗口临时连接信息无效")
+		}
+		quickIDs[id] = true
+	}
+	input.QuickProfileIDs = append([]string{}, input.QuickProfileIDs...)
 	input.Title = strings.TrimSpace(input.Title)
 	if input.Title == "" {
 		input.Title = "DevShell"
@@ -63,6 +72,16 @@ func (a *App) RegisterWindowView(input WindowViewUpdate) (WindowViewInfo, error)
 		value.NativeHandle = old.NativeHandle
 	}
 	a.windowViews[input.ID] = value
+	for id, profile := range a.quickProfiles {
+		delete(profile.windowIDs, input.ID)
+		if quickIDs[id] {
+			if profile.windowIDs == nil {
+				profile.windowIDs = map[string]bool{}
+			}
+			profile.windowIDs[input.ID] = true
+		}
+		a.quickProfiles[id] = profile
+	}
 	a.mu.Unlock()
 	return value, nil
 }
@@ -78,6 +97,7 @@ func (a *App) WindowViews() []WindowViewInfo {
 			continue
 		}
 		value.SessionIDs = append([]string{}, value.SessionIDs...)
+		value.QuickProfileIDs = append([]string{}, value.QuickProfileIDs...)
 		values = append(values, value)
 	}
 	a.mu.Unlock()
@@ -95,6 +115,9 @@ func (a *App) WindowViews() []WindowViewInfo {
 func (a *App) ForgetWindowView(id string) {
 	a.mu.Lock()
 	delete(a.windowViews, id)
+	for _, profile := range a.quickProfiles {
+		delete(profile.windowIDs, id)
+	}
 	a.mu.Unlock()
 	a.cancelIncomingWindowHandoffs(id)
 }

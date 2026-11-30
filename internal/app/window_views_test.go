@@ -24,19 +24,24 @@ func registerWindowPair(t *testing.T, a *App, s *Session) {
 }
 func TestWindowViewsLifecycleAndCopies(t *testing.T) {
 	a := &App{}
-	input := WindowViewUpdate{ID: sourceWindowID, Title: "  工作窗口  ", SessionIDs: []string{"one", "one", "two"}, Visible: true, NativeHandle: "c0ffee"}
+	input := WindowViewUpdate{ID: sourceWindowID, Title: "  工作窗口  ", SessionIDs: []string{"one", "one", "two"}, QuickProfileIDs: []string{"quick"}, Visible: true, NativeHandle: "c0ffee"}
 	got, err := a.RegisterWindowView(input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	input.SessionIDs[0] = "modified"
+	input.QuickProfileIDs[0] = "modified"
 	if got.Title != "工作窗口" || len(got.SessionIDs) != 2 || got.SessionIDs[0] != "one" {
 		t.Fatalf("registry must normalize and copy: %+v", got)
 	}
 	values := a.WindowViews()
 	values[0].SessionIDs[0] = "mutated-copy"
+	values[0].QuickProfileIDs[0] = "mutated-copy"
 	if a.WindowViews()[0].SessionIDs[0] != "one" {
 		t.Fatal("list leaked mutable registry slice")
+	}
+	if got.QuickProfileIDs[0] != "quick" || a.WindowViews()[0].QuickProfileIDs[0] != "quick" {
+		t.Fatal("temporary profile references leaked mutable slices")
 	}
 	input.SessionIDs = []string{"one"}
 	input.NativeHandle = ""
@@ -56,7 +61,7 @@ func TestWindowViewsLifecycleAndCopies(t *testing.T) {
 		t.Fatal("offline target polled incoming transfers")
 	}
 	a.ForgetWindowView(sourceWindowID)
-	for _, v := range []WindowViewUpdate{{ID: "short"}, {ID: sourceWindowID, Title: strings.Repeat("x", 241)}, {ID: sourceWindowID, SessionIDs: []string{""}}} {
+	for _, v := range []WindowViewUpdate{{ID: "short"}, {ID: sourceWindowID, Title: strings.Repeat("x", 241)}, {ID: sourceWindowID, SessionIDs: []string{""}}, {ID: sourceWindowID, QuickProfileIDs: []string{""}}, {ID: sourceWindowID, QuickProfileIDs: []string{strings.Repeat("x", 129)}}, {ID: sourceWindowID, QuickProfileIDs: make([]string, 257)}} {
 		if _, err = a.RegisterWindowView(v); err == nil {
 			t.Fatalf("accepted invalid view: %+v", v)
 		}

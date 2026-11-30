@@ -17,6 +17,8 @@ var quickPingSlots = make(chan struct{}, 4)
 type quickProfile struct {
 	Profile
 	created time.Time
+	// Window discovery may time out while its disconnected tabs are still open.
+	windowIDs map[string]bool
 }
 
 // Parse a connection description, never an executable shell command. OpenSSH
@@ -182,7 +184,7 @@ func (a *App) registerQuickConnectHTTP(mux *http.ServeMux) {
 			a.quickProfiles = map[string]quickProfile{}
 		}
 		for id, old := range a.quickProfiles {
-			if time.Since(old.created) < 30*time.Minute {
+			if len(old.windowIDs) > 0 || time.Since(old.created) < 30*time.Minute {
 				continue
 			}
 			used := false
@@ -202,7 +204,7 @@ func (a *App) registerQuickConnectHTTP(mux *http.ServeMux) {
 			return
 		}
 		p.ID = randomID()
-		a.quickProfiles[p.ID] = quickProfile{p, time.Now()}
+		a.quickProfiles[p.ID] = quickProfile{Profile: p, created: time.Now()}
 		a.mu.Unlock()
 		respond(w, publicProfile(p), nil)
 	})

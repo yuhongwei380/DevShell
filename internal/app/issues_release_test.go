@@ -92,6 +92,102 @@ func TestQuickConnectionOnlyPersistsWhenExplicitlySaved(t *testing.T) {
 		t.Fatal("saved quick connection missing after restart")
 	}
 }
+func TestQuickConnectionOpenTabsPreventExpiry(t *testing.T) {
+	for _, mode := range []string{"close-tab", "close-window"} {
+		t.Run(mode, func(t *testing.T) {
+			a, err := New(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			response := issueRequest(t, a, "POST", "/api/quick-connect", map[string]string{"command": "ssh -vvv -L 9180:localhost:80 demo@example.com", "auth": "agent"})
+			var p Profile
+			if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &p) != nil {
+				t.Fatal(response.Body.String())
+			}
+			a.mu.Lock()
+			entry := a.quickProfiles[p.ID]
+			entry.created = time.Now().Add(-72 * time.Hour)
+			a.quickProfiles[p.ID] = entry
+			a.mu.Unlock()
+			for _, id := range []string{sourceWindowID, targetWindowID} {
+				if _, err := a.RegisterWindowView(WindowViewUpdate{ID: id, QuickProfileIDs: []string{p.ID}}); err != nil {
+					t.Fatal(err)
+				}
+				a.mu.Lock()
+				view := a.windowViews[id]
+				view.UpdatedAt = time.Now().Add(-windowViewTTL - time.Second)
+				a.windowViews[id] = view
+				a.mu.Unlock()
+			}
+			// Missed heartbeats hide windows from transfer targets, not their open tabs.
+			if len(a.WindowViews()) != 0 {
+				t.Fatal("expired window remained a transfer target")
+			}
+			triggerCleanup := func() {
+				t.Helper()
+				response := issueRequest(t, a, "POST", "/api/quick-connect", map[string]string{"command": "other@example.com"})
+				if response.Code != 200 {
+					t.Fatal(response.Body.String())
+				}
+			}
+			assertRetained := func() {
+				t.Helper()
+				got, err := a.connectionProfile(p.ID)
+				if err != nil || !reflect.DeepEqual(got, entry.Profile) {
+					t.Fatalf("open tab lost its latest connection options: %+v, %v", got, err)
+				}
+			}
+			triggerCleanup()
+			assertRetained()
+			a.ForgetWindowView(sourceWindowID)
+			triggerCleanup()
+			assertRetained()
+			if mode == "close-window" {
+				a.ForgetWindowView(targetWindowID)
+			} else if _, err := a.RegisterWindowView(WindowViewUpdate{ID: targetWindowID}); err != nil {
+				t.Fatal(err)
+			}
+			triggerCleanup()
+			if _, err := a.connectionProfile(p.ID); err == nil {
+				t.Fatal("unused expired profile remained after the last tab closed")
+			}
+			if len(a.store.List().Servers) != 0 {
+				t.Fatal("tab retention persisted temporary profiles")
+			}
+		})
+	}
+}
+
+func TestQuickConnectionDisconnectedTabReconnectsAfterCleanup(t *testing.T) {
+	a, host, port := authenticationFixture(t, &ssh.ServerConfig{PasswordCallback: func(_ ssh.ConnMetadata, _ []byte) (*ssh.Permissions, error) { return nil, nil }})
+	response := issueRequest(t, a, "POST", "/api/quick-connect", map[string]string{"command": "ssh -p " + strconvI(port) + " demo@" + host})
+	var p Profile
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &p) != nil {
+		t.Fatal(response.Body.String())
+	}
+	session, err := a.Connect(context.Background(), p.ID, "synthetic-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.disconnect(session.ID)
+	if _, err := a.RegisterWindowView(WindowViewUpdate{ID: sourceWindowID, QuickProfileIDs: []string{p.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	entry := a.quickProfiles[p.ID]
+	entry.created = time.Now().Add(-72 * time.Hour)
+	a.quickProfiles[p.ID] = entry
+	a.mu.Unlock()
+	response = issueRequest(t, a, "POST", "/api/quick-connect", map[string]string{"command": "other@example.com"})
+	if response.Code != 200 {
+		t.Fatal(response.Body.String())
+	}
+	if _, err := a.Connect(context.Background(), p.ID, "synthetic-only"); err != nil {
+		t.Fatalf("disconnected open tab could not reconnect: %v", err)
+	}
+}
+
 func TestQuickConnectionSaveRemembersCredentialsWhenAsked(t *testing.T) {
 	a, host, port := authenticationFixture(t, &ssh.ServerConfig{PasswordCallback: func(_ ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) { return nil, nil }})
 	response := issueRequest(t, a, "POST", "/api/quick-connect", map[string]any{"command": "ssh -p " + strconvI(port) + " demo@" + host})
