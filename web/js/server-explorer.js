@@ -246,7 +246,7 @@ function openServerProfileMenu(profile, actions, anchor) {
     const answer = await ask({ title: `复制连接「${profile.name}」`, description: '副本将照抄名称与全部配置，已保存的密码、私钥口令与代理口令一并带走。要先生成，还是生成后修改配置？', confirm: '直接生成', alt: '生成后修改' });
     if (answer === null) return;
     try {
-      const saved = await post(`/api/profiles/${profile.id}/duplicate`);
+      const saved = await post(`/api/profiles/${profile.id}/duplicate`, {});
       await loadProfiles();
       renderConnections();
       if (answer === 'alt') {
