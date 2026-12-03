@@ -35,7 +35,7 @@ const ApplicationVersion = "v26.11.3"
 // ApplicationDisplayVersion identifies this self-maintained branch in the user
 // interface. ApplicationVersion above stays the functional version that drives
 // update comparison and package metadata; never put branch text into it.
-const ApplicationDisplayVersion = "ver.Phoenix · v26.11.3-rc.5"
+const ApplicationDisplayVersion = "ver.Phoenix · v26.11.3-rc.6"
 
 // Package managers use ApplicationVersion without the leading v. It must stay
 // greater than the last upstream package version (0.3.0).
@@ -48,11 +48,11 @@ const ApplicationPackageVersion = "26.11.3"
 // sequence is numerically below the retired 11-digit high-water mark
 // (20261024156), so installs at any older build must manually install the
 // 2026102401 release once before built-in updates continue normally.
-const ApplicationBuild uint64 = 2026113001
+const ApplicationBuild uint64 = 2026120301
 
-// currentReleaseNotesVersions lists the exact notes artifacts shipped with
-// this build, newest naming first: the suffixless vX.Y.Z-rc.N file (since
-// the tag rule change) and the historical -build<abbreviated build> file.
+// currentReleaseNotesVersions lists the exact notes artifact shipped with
+// this build. Historical -build files remain embedded for old releases, but
+// new rc builds use the same suffixless name as their tag.
 func currentReleaseNotesVersions() []string {
 	display := strings.TrimSpace(strings.TrimPrefix(ApplicationDisplayVersion, "ver.Phoenix ·"))
 	if display == ApplicationVersion || !strings.HasPrefix(display, ApplicationVersion+"-rc.") {
@@ -62,10 +62,7 @@ func currentReleaseNotesVersions() []string {
 	if _, err := strconv.ParseUint(rc, 10, 32); err != nil {
 		return []string{ApplicationVersion}
 	}
-	return []string{
-		ApplicationVersion + "-rc." + rc,
-		ApplicationVersion + "-rc." + rc + "-build" + strconv.FormatUint(ApplicationBuild%100000000, 10),
-	}
+	return []string{ApplicationVersion + "-rc." + rc}
 }
 
 // Updates are published as GitHub Release assets of the maintained repository.
